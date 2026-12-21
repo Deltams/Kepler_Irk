@@ -1,0 +1,599 @@
+
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8"/>
+        <title>kepler.gl embedded map</title>
+
+        <!--Uber Font-->
+        <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
+
+        <!--MapBox css-->
+        <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
+        <link href="https://unpkg.com/maplibre-gl@^3/dist/maplibre-gl.css" rel="stylesheet">
+
+        <!-— facebook open graph tags -->
+        <meta property="og:url" content="http://kepler.gl/" />
+        <meta property="og:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool" />
+        <meta property="og:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets." />
+        <meta property="og:site_name" content="kepler.gl" />
+        <meta property="og:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="800" />
+        <meta property="og:image:height" content="800" />
+
+        <!-— twitter card tags -->
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:site" content="@openjsf">
+        <meta name="twitter:creator" content="@openjsf">
+        <meta name="twitter:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool">
+        <meta name="twitter:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets.">
+        <meta name="twitter:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+
+        <!--
+          Load React/Redux and the other UMD peer dependencies as ES modules.
+          React >= 19 no longer ships UMD builds, so we pull everything from an
+          ESM CDN (esm.sh) and re-expose them on window as the globals that the
+          kepler.gl UMD bundle (and the inline scripts below) expect.
+
+          IMPORTANT: this file must keep working as a standalone file, i.e. opened
+          directly from disk via the file:// protocol. Native ES module scripts
+          are always fetched with CORS semantics and a file:// document has an
+          opaque (null) origin, so the browser refuses to load native modules or
+          import maps locally. To keep the standalone-file behaviour we run
+          es-module-shims in "shim mode" (importmap-shim / module-shim tags): it
+          is a classic script (loads fine from file://) that resolves the import
+          map and executes the modules as blob: URLs, sidestepping that
+          restriction. The import map pins a single React instance and uses
+          external= so react-redux / styled-components reuse it (otherwise React
+          hooks break).
+        -->
+        <script>
+          // Trigger es-module-shims "shim mode" so it always parses the
+          // importmap-shim / module-shim tags below instead of deferring to the
+          // native loader (which fails under file://).
+          window.esmsInitOptions = {shimMode: true};
+        </script>
+        <script>
+          // Replace the loading overlay with an error message.
+          // Safe to call at any time — once React has mounted and removed
+          // #kepler-load-screen this becomes a no-op.
+          window._keplerShowLoadError = function(msg) {
+            var loadScreen = document.getElementById('kepler-load-screen');
+            if (!loadScreen) return;
+            var spinner = loadScreen.querySelector('.kepler-spinner');
+            var label = loadScreen.querySelector('.kepler-load-label');
+            if (spinner) spinner.style.display = 'none';
+            if (label) label.style.display = 'none';
+            var errEl = document.createElement('div');
+            errEl.className = 'kepler-load-error';
+            errEl.textContent = msg || 'Failed to load the map. Check your internet connection and reload the page.';
+            loadScreen.appendChild(errEl);
+          };
+          // Catch unhandled promise rejections (e.g. ES module imports failing
+          // inside the module-shim script before loadScript is ever called).
+          window.addEventListener('unhandledrejection', function(event) {
+            console.error('kepler.gl: unhandled rejection during map load', event.reason);
+            window._keplerShowLoadError('Failed to load the map. Check your internet connection and reload the page.');
+          });
+        </script>
+        <script src="https://unpkg.com/es-module-shims@2.8.1/dist/es-module-shims.js" crossorigin="anonymous"></script>
+        
+        <script type="importmap-shim">
+          {
+            "imports": {
+              "react": "https://esm.sh/react@19.1.0",
+              "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
+              "react-dom": "https://esm.sh/react-dom@19.1.0?external=react",
+              "react-dom/client": "https://esm.sh/react-dom@19.1.0/client?external=react",
+              "redux": "https://esm.sh/redux@5.0.1",
+              "react-redux": "https://esm.sh/react-redux@9.3.0?external=react,react-dom,redux",
+              "styled-components": "https://esm.sh/styled-components@6.1.19?external=react,react-dom"
+            }
+          }
+        </script>
+
+        <!--
+          Expose the ES modules as globals for the UMD kepler.gl bundle, then load
+          the kepler.gl UMD script and the app bootstrap script only after those
+          globals are available. The kepler.gl UMD bundle is a classic script
+          (which loads fine from file://), so it is injected dynamically here once
+          the globals are in place to guarantee the correct ordering.
+        -->
+        <script type="module-shim">
+          import * as React from 'react';
+          import * as ReactDOM from 'react-dom';
+          import * as ReactDOMClient from 'react-dom/client';
+          import * as Redux from 'redux';
+          import * as ReactRedux from 'react-redux';
+          import * as StyledComponents from 'styled-components';
+
+          // esm.sh namespaces expose the module's default export under .default.
+          // Normalize so the globals match the shape the React 18 UMD builds had:
+          // - React / Redux / ReactRedux keep their full namespace (named exports).
+          // - ReactDOM merges the classic + client entry so both createPortal and
+          //   createRoot are available (createRoot moved to react-dom/client in v19).
+          // - styled-components' global must be the callable default (styled) with
+          //   its named exports (ThemeProvider, withTheme, css, keyframes, ...)
+          //   attached, since the kepler.gl bundle relies on both.
+          window.React = React.default || React;
+          window.ReactDOM = Object.assign({}, ReactDOM.default || ReactDOM, ReactDOMClient);
+          window.Redux = Redux.default || Redux;
+          window.ReactRedux = ReactRedux.default || ReactRedux;
+          window.styled = Object.assign(StyledComponents.default, StyledComponents);
+
+          function loadScript(src) {
+            return new Promise(function(resolve, reject) {
+              var script = document.createElement('script');
+              script.src = src;
+              script.crossOrigin = 'anonymous';
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+          }
+
+          // Load the kepler.gl UMD bundle after the globals are in place, then run
+          // the app bootstrap scripts (marked as type="text/kepler-bootstrap").
+          loadScript("https://unpkg.com/kepler.gl@3.3.0-alpha.42/umd/keplergl.min.js")
+            .then(function() {
+              var bootstraps = document.querySelectorAll('script[type="text/kepler-bootstrap"]');
+              bootstraps.forEach(function(node) {
+                var script = document.createElement('script');
+                script.text = node.textContent;
+                document.body.appendChild(script);
+              });
+            })
+            .catch(function(error) {
+              console.error('kepler.gl: failed to load UMD bundle', error);
+              window._keplerShowLoadError('Failed to load the map bundle. Check your internet connection and reload the page.');
+            });
+        </script>
+        <style type="text/css">
+          body {margin: 0; padding: 0; overflow: hidden;}
+          #app {position: fixed; inset: 0;}
+          #kepler-load-screen {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: #29323c;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            z-index: 9999;
+            font-family: ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif;
+            color: #a0a7b4;
+          }
+          #kepler-load-screen .kepler-spinner {
+            width: 48px; height: 48px;
+            border: 4px solid rgba(255,255,255,0.08);
+            border-top-color: #1fbad6;
+            border-radius: 50%;
+            animation: kepler-spin 0.8s linear infinite;
+          }
+          #kepler-load-screen .kepler-load-label {
+            font-size: 13px;
+            letter-spacing: 0.5px;
+          }
+          #kepler-load-screen .kepler-load-error {
+            font-size: 13px;
+            color: #f05e45;
+            max-width: 360px;
+            text-align: center;
+            line-height: 1.5;
+          }
+          @keyframes kepler-spin { to { transform: rotate(360deg); } }
+        </style>
+
+        <!--MapBox token-->
+        <!--
+          SECURITY NOTE: Your Mapbox access token is embedded below in plain text.
+          Anyone with access to this HTML file can see and use this token.
+          Consider using a scoped token with URL restrictions to limit misuse.
+          See: https://docs.mapbox.com/accounts/guides/tokens/#url-restrictions
+        -->
+        <script>
+          /**
+           * Provide your MapBox Token
+           **/
+          window.MAPBOX_TOKEN = "pk.eyJ1IjoidWNmLW1hcGJveCIsImEiOiJjbDBiYzlveHgwdnF0M2NtZzUzZWZuNWZ4In0.l9J8ptz3MKwaU9I4PtCcig";
+          window.WARNING_MESSAGE = 'No Mapbox token provided. Mapbox basemaps will not be available. To enable them, edit this file and set MAPBOX_TOKEN to your Mapbox access key.';
+        </script>
+      </head>
+      <body>
+        <!-- We will put our React component inside this div. -->
+        <div id="app">
+          <div id="kepler-load-screen">
+            <div class="kepler-spinner"></div>
+            <div class="kepler-load-label">Loading map…</div>
+          </div>
+        </div>
+
+        <!--
+          Load our React component. This script is not executed inline: it is run
+          by the module shim in <head> once the kepler.gl UMD bundle (and its
+          global peer dependencies) have finished loading.
+        -->
+        <script type="text/kepler-bootstrap">
+          /* Validate Mapbox Token */
+          if ((MAPBOX_TOKEN || '') === '' || MAPBOX_TOKEN === 'PROVIDE_MAPBOX_TOKEN') {
+            console.warn('[kepler.gl]', WARNING_MESSAGE);
+          }
+
+          const branding = {"appName":"kepler.gl","appWebsite":"http://kepler.gl/","appIcon":null,"appNameColor":"#1FBAD6"};
+
+          /** STORE **/
+          // Pre-seed styleType so the correct basemap fetch starts on the very
+          // first render, avoiding a flash of the default dark basemap.
+          // options.config has the versioned envelope shape: { version, config: { mapStyle, ... } }
+          const savedStyleType = "dark-matter";
+
+          const reducers = (function createReducers(redux, keplerGl, styleType) {
+            return redux.combineReducers({
+              // mount keplerGl reducer
+              keplerGl: keplerGl.keplerGlReducer.initialState({
+                uiState: {
+                  readOnly: true,
+                  currentModal: null,
+                  exportMap: Object.assign({}, keplerGl.INITIAL_UI_STATE.exportMap, branding)
+                },
+                ...(styleType ? {mapStyle: {styleType}} : {})
+              })
+            });
+          }(Redux, KeplerGl, savedStyleType));
+
+          const middleWares = (function createMiddlewares(keplerGl) {
+            // The mount-time style load can share the request started by addDataToMap.
+            // Give the basemap time to recover even when preparing the saved map took a while.
+            let styleToRetry = savedStyleType || keplerGl.DEFAULT_BASE_MAP_STYLE;
+            let retryScheduled = false;
+            const retryInitialBasemap = ({dispatch, getState}) => next => action => {
+              const result = next(action);
+              if (!styleToRetry) return result;
+
+              const mapStyle = getState().keplerGl.map?.mapStyle;
+              if (mapStyle?.styleType !== styleToRetry || mapStyle.mapStyles[styleToRetry]?.style) {
+                styleToRetry = null;
+              } else if (
+                !retryScheduled &&
+                action.type === keplerGl.ActionTypes.LOAD_MAP_STYLE_ERR &&
+                keplerGl.unwrap(action).payload.ids.includes(styleToRetry)
+              ) {
+                retryScheduled = true;
+                window.setTimeout(() => {
+                  // A different selection or a successful load clears styleToRetry above.
+                  const id = styleToRetry;
+                  styleToRetry = null;
+                  if (id && !getState().keplerGl.map.mapStyle.isLoading[id]) {
+                    dispatch(keplerGl.mapStyleChange(id));
+                  }
+                }, 500);
+              }
+              return result;
+            };
+            return keplerGl.enhanceReduxMiddleware([retryInitialBasemap]);
+          }(KeplerGl));
+
+          const enhancers = (function craeteEnhancers(redux, middles) {
+            return redux.applyMiddleware(...middles);
+          }(Redux, middleWares));
+
+          const store = (function createStore(redux, enhancers) {
+            return redux.createStore(
+              reducers,
+              {},
+              redux.compose(enhancers)
+            );
+          }(Redux, enhancers));
+          /** END STORE **/
+
+          /** COMPONENTS **/
+          var BrandLogo = (function createBrandLogo(react, branding) {
+            return function BrandLogo(props) {
+              var fixed = Boolean(props && props.fixed);
+              var icon = branding.appIcon
+                ? react.createElement("img", {
+                    src: branding.appIcon,
+                    alt: "",
+                    "aria-hidden": true,
+                    style: {width: "22px", height: "15px", objectFit: "contain"}
+                  })
+                : react.createElement(
+                    "svg",
+                    {width: "22px", height: "15px", viewBox: "0 0 22 15", "aria-hidden": true},
+                    react.createElement(
+                      "g",
+                      {transform: "translate(11, -3) rotate(45.000000)"},
+                      react.createElement("rect", {fill: "#535C6C", x: "0", y: "5", width: "10", height: "10"}),
+                      react.createElement("rect", {fill: "#1FBAD6", x: "5", y: "0", width: "10", height: "10"})
+                    )
+                  );
+
+              return react.createElement(
+                "div",
+                {
+                  className: fixed ? "logo-container" : "side-panel-logo",
+                  style: fixed
+                    ? {position: "fixed", zIndex: 10000, padding: "4px", display: "flex", alignItems: "center"}
+                    : {display: "flex", alignItems: "flex-start"}
+                },
+                react.createElement(
+                  "div",
+                  {style: {marginTop: fixed ? 0 : "3px"}},
+                  icon
+                ),
+                react.createElement(
+                  "div",
+                  {className: "logo__title", style: {marginLeft: "6px"}},
+                  react.createElement(
+                    "a",
+                    {
+                      className: "kepler_gl__logo logo__link",
+                      href: branding.appWebsite,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      style: {
+                        color: branding.appNameColor,
+                        fontFamily: "ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        letterSpacing: "1.17px",
+                        textDecoration: "none"
+                      }
+                    },
+                    react.createElement("span", {style: {color: branding.appNameColor}}, branding.appName)
+                  ),
+                  !fixed && props && props.version
+                    ? react.createElement(
+                        "div",
+                        {
+                          className: "logo__version",
+                          style: {fontSize: "10px", color: "#a0a7b4", letterSpacing: "0.83px", lineHeight: "14px"}
+                        },
+                        props.version
+                      )
+                    : null
+                )
+              );
+            };
+          }(React, branding));
+
+          /** Custom map control factory to restore export editing and chart display. **/
+          var CustomMapControlFactory = (function createCustomMapControl(react, keplerGl) {
+            var EffectControlFactory = keplerGl.EffectControlFactory;
+            var EffectManagerFactory = keplerGl.EffectManagerFactory;
+            var AnnotationControlFactory = keplerGl.AnnotationControlFactory;
+            var AnnotationManagerFactory = keplerGl.AnnotationManagerFactory;
+            var ChartControlFactory = keplerGl.ChartControlFactory;
+            var ChartManagerFactory = keplerGl.ChartManagerFactory;
+            var MapControlFactory = keplerGl.MapControlFactory;
+
+            if (
+              !EffectControlFactory ||
+              !EffectManagerFactory ||
+              !AnnotationControlFactory ||
+              !AnnotationManagerFactory ||
+              !ChartControlFactory ||
+              !ChartManagerFactory ||
+              !MapControlFactory
+            ) {
+              console.warn('kepler.gl: Export control factories not available, skipping control injection');
+              return null;
+            }
+
+            function ExportMapControlFactory(
+              EffectControl,
+              EffectManager,
+              AnnotationControl,
+              AnnotationManager,
+              ChartControl,
+              ChartManager
+            ) {
+              var args = Array.prototype.slice.call(arguments, 6);
+              var MapControl = MapControlFactory.apply(null, args);
+              var defaultActionComponents = MapControl.defaultActionComponents || [];
+
+              var ExportMapControl = function ExportMapControl(props) {
+                var readOnly = Boolean(props.readOnly);
+                var mapControls = props.mapControls || {};
+                var charts = props.charts || [];
+                var actionComponents = defaultActionComponents.filter(function(ActionComponent) {
+                  return !readOnly || ActionComponent !== AnnotationControl;
+                });
+                if (!readOnly) {
+                  actionComponents = actionComponents.concat([ChartControl, EffectControl]);
+                }
+                var showEffects = !readOnly && Boolean(mapControls.effect && mapControls.effect.active);
+                var showAnnotations = !readOnly && Boolean(mapControls.annotation && mapControls.annotation.active);
+                var showChartPanel = !readOnly && Boolean(mapControls.chart && mapControls.chart.active);
+                var hasPinnedCharts = charts.some(function(chart) { return chart.pinned !== false; });
+                var showCharts = readOnly ? charts.length > 0 : showChartPanel || hasPinnedCharts;
+                var rightPanelVisible = showEffects || showAnnotations || showCharts;
+                return react.createElement(
+                  'div',
+                  {style: {
+                    position: 'absolute',
+                    display: 'flex',
+                    top: (props.top || 0) + 'px',
+                    right: 0,
+                    zIndex: 1,
+                    maxHeight: '100%',
+                    pointerEvents: 'none'
+                  }},
+                  react.createElement(
+                    'div',
+                    {style: {position: 'relative', pointerEvents: 'all'}},
+                    react.createElement(MapControl, Object.assign({}, props, {top: 0, actionComponents: actionComponents}))
+                  ),
+                  rightPanelVisible
+                    ? react.createElement('div', {
+                        style: {
+                          maxHeight: '100%',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          pointerEvents: 'all',
+                          marginTop: '10px'
+                        }
+                      },
+                      showAnnotations ? react.createElement(AnnotationManager, null) : null,
+                      showCharts ? react.createElement(ChartManager, {
+                        panelActive: showChartPanel,
+                        isExport: readOnly
+                      }) : null,
+                      showEffects ? react.createElement(EffectManager, null) : null
+                      )
+                    : null
+                );
+              };
+
+              return ExportMapControl;
+            }
+            ExportMapControlFactory.deps = [
+              EffectControlFactory,
+              EffectManagerFactory,
+              AnnotationControlFactory,
+              AnnotationManagerFactory,
+              ChartControlFactory,
+              ChartManagerFactory
+            ].concat(MapControlFactory.deps);
+
+            return [MapControlFactory, ExportMapControlFactory];
+          }(React, KeplerGl));
+
+          var CustomPanelHeaderFactory = (function createCustomPanelHeader(react, keplerGl, BrandLogo) {
+            var PanelHeaderFactory = keplerGl.PanelHeaderFactory;
+            if (!PanelHeaderFactory) {
+              console.warn('kepler.gl: Panel header factory not available, skipping branding injection');
+              return null;
+            }
+
+            function ExportPanelHeaderFactory() {
+              var PanelHeader = PanelHeaderFactory.apply(null, arguments);
+              return function ExportPanelHeader(props) {
+                return react.createElement(
+                  PanelHeader,
+                  Object.assign({}, props, {logoComponent: BrandLogo})
+                );
+              };
+            }
+            ExportPanelHeaderFactory.deps = PanelHeaderFactory.deps;
+            return [PanelHeaderFactory, ExportPanelHeaderFactory];
+          }(React, KeplerGl, BrandLogo));
+
+          var CustomFactories = [CustomMapControlFactory, CustomPanelHeaderFactory].filter(Boolean);
+          var KeplerGlComponent = CustomFactories.length
+            ? KeplerGl.injectComponents(CustomFactories)
+            : KeplerGl.KeplerGl;
+
+          var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
+            // Deck can draw at the canvas's intrinsic 300 x 150 size before its first resize.
+            // Wait for each map's CSS dimensions so the browser never stretches that frame.
+            const sizedDecks = new WeakSet();
+            const deckGlProps = {
+              layerFilter: function({layer}) {
+                const deck = layer.context.deck;
+                if (!deck || sizedDecks.has(deck)) return true;
+                const canvas = deck.getCanvas();
+                if (canvas?.clientWidth === undefined) return true;
+                const {clientWidth, clientHeight} = canvas;
+                if (!clientWidth || !clientHeight) return false;
+                const fitsCanvas = (width, height) => {
+                  // Client dimensions round fractional CSS pixels, e.g. in a split view.
+                  const matches = (w, h) => w > 0 && h > 0 &&
+                    Math.abs(width - w) <= 1 && Math.abs(height - h) <= 1;
+                  if (matches(clientWidth, clientHeight)) return true;
+                  // ResizeObserver reports the content box in inline/block order.
+                  const style = canvas.ownerDocument.defaultView.getComputedStyle(canvas);
+                  const w = clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                  const h = clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                  return matches(w, h) || (/^(vertical|sideways)-/.test(style.writingMode) && matches(h, w));
+                };
+                if (!fitsCanvas(deck.width, deck.height)) return false;
+                // Older Deck can report a ready viewport before its intrinsic buffer resizes.
+                if (canvas.width === 300 && canvas.height === 150) {
+                  const size = deck.device?.canvasContext?.getCSSSize?.();
+                  if (size && !fitsCanvas(...size)) return false;
+                }
+                sizedDecks.add(deck);
+                return true;
+              }
+            };
+            return function App(dimensions) {
+              // Remove the loading overlay after the first render is painted.
+              // useEffect fires post-commit, so this is safe under React 19's
+              // concurrent renderer — the map is visible before the overlay goes away.
+              react.useEffect(function removeLoadScreen() {
+                var loadScreen = document.getElementById('kepler-load-screen');
+                if (loadScreen) loadScreen.remove();
+              }, []);
+              return react.createElement(
+                'div',
+                {style: {position: 'absolute', left: 0, width: '100%', height: '100%'}},
+                react.createElement(BrandLogo, {fixed: true}),
+                react.createElement(KeplerGlComponent, {
+                  mapboxApiAccessToken: mapboxToken,
+                  id: "map",
+                  mint: false,
+                  deckGlProps,
+                  width: dimensions.width,
+                  height: dimensions.height,
+                  appName: branding.appName,
+                  appWebsite: branding.appWebsite
+                })
+              )
+            }
+          }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
+
+          /**
+           * Customize map.
+           * In the following section you can use the store object to dispatch Kepler.gl actions
+           * to add new data and customize behavior
+           */
+          (function customize(keplerGl, store) {
+            const datasets = [{"version":"v1","data":{"id":"-uqujs8","label":"kepler_arcs_wordstat.csv","color":[143,47,191],"allData":[["Иркутск",52.287,104.287,"Москва и область",55.7558,37.6173,19164,0.0008898,79.56],["Иркутск",52.287,104.287,"Ростовская область",47.2357,39.7015,6926,0.0023618,211.18],["Иркутск",52.287,104.287,"Санкт-Петербург и Ленинградская область",59.9391,30.3159,5085,0.0007088,63.38],["Иркутск",52.287,104.287,"Краснодарский край",45.0355,38.9753,4167,0.0010344,92.49],["Иркутск",52.287,104.287,"Белгородская область",50.5954,36.5869,3811,0.0035606,318.36],["Иркутск",52.287,104.287,"Республика Крым",44.9521,34.1027,3775,0.0028153,251.73],["Иркутск",52.287,104.287,"Курская область",51.7373,36.1874,3239,0.0041048,367.03],["Иркутск",52.287,104.287,"Воронежская область",51.672,39.1843,2559,0.0015202,135.93],["Иркутск",52.287,104.287,"Свердловская область",56.8386,60.6055,2370,0.0006844,61.2],["Иркутск",52.287,104.287,"Самарская область",53.1959,50.1002,2027,0.000924,82.62],["Иркутск",52.287,104.287,"Нижегородская область",56.3269,44.0059,1931,0.00068,60.8],["Иркутск",52.287,104.287,"Саратовская область",51.5336,46.0343,1807,0.001256,112.3],["Иркутск",52.287,104.287,"Республика Татарстан",55.7963,49.1088,1585,0.0006367,56.93],["Иркутск",52.287,104.287,"Челябинская область",55.1599,61.4026,1542,0.0007433,66.46],["Иркутск",52.287,104.287,"Волгоградская область",48.708,44.5133,1502,0.0010102,90.33],["Иркутск",52.287,104.287,"Красноярский край",56.0153,92.8932,1499,0.0008206,73.37],["Иркутск",52.287,104.287,"Республика Башкортостан",54.7388,55.9721,1374,0.0005921,52.94],["Иркутск",52.287,104.287,"Севастополь",44.6166,33.5254,1314,0.0043047,384.9],["Иркутск",52.287,104.287,"Брянская область",53.2434,34.3639,1274,0.0017014,152.12],["Иркутск",52.287,104.287,"Новосибирская область",55.0082,82.9357,1207,0.0005237,46.82],["Иркутск",52.287,104.287,"Тульская область",54.1961,37.6182,1193,0.0011464,102.5],["Иркутск",52.287,104.287,"Пермский край",58.01,56.25,1120,0.0007411,66.27],["Иркутск",52.287,104.287,"Кемеровская область (Кузбасс)",55.3547,86.0873,1094,0.0008045,71.93],["Иркутск",52.287,104.287,"Алтайский край",53.3483,83.777,1037,0.0008473,75.76],["Иркутск",52.287,104.287,"Приморский край",43.1155,131.8855,1011,0.0011033,98.65],["Иркутск",52.287,104.287,"Пензенская область",53.2007,45.0046,975,0.0012347,110.4],["Иркутск",52.287,104.287,"Рязанская область",54.6269,39.6916,907,0.0010938,97.8],["Иркутск",52.287,104.287,"Мурманская область",68.97,33.08,902,0.0018539,165.76],["Иркутск",52.287,104.287,"Иркутская область",52.287,104.287,841,0.0005818,52.02],["Иркутск",52.287,104.287,"Оренбургская область",51.7682,55.0968,838,0.0007815,69.88],["Иркутск",52.287,104.287,"Томская область",56.4846,84.9476,832,0.0014653,131.01],["Иркутск",52.287,104.287,"Омская область",54.9885,73.3255,824,0.0007605,68],["Иркутск",52.287,104.287,"Ставропольский край",45.0428,41.9734,783,0.000555,49.62],["Иркутск",52.287,104.287,"Тверская область",56.8587,35.9176,767,0.0008892,79.5],["Иркутск",52.287,104.287,"Тюменская область",57.1522,65.5272,767,0.0006626,59.24],["Иркутск",52.287,104.287,"Калининградская область",54.7104,20.4522,751,0.0013404,119.85],["Иркутск",52.287,104.287,"Калужская область",54.5293,36.2754,701,0.0008735,78.1],["Иркутск",52.287,104.287,"Кировская область",58.6035,49.6668,640,0.0008792,78.62],["Иркутск",52.287,104.287,"Удмуртская Республика",56.8519,53.2037,627,0.0006745,60.31],["Иркутск",52.287,104.287,"Архангельская область",64.5393,40.5187,589,0.0009588,85.73],["Иркутск",52.287,104.287,"Республика Коми",61.6688,50.8365,559,0.0012535,112.08],["Иркутск",52.287,104.287,"Ханты-Мансийский автономный округ - Югра",61.0042,69.019,536,0.0005017,44.85],["Иркутск",52.287,104.287,"Республика Бурятия",51.8335,107.5842,530,0.0011553,103.3],["Иркутск",52.287,104.287,"Владимирская область",56.129,40.407,528,0.0005396,48.25],["Иркутск",52.287,104.287,"Псковская область",57.8194,28.3318,523,0.0013621,121.79],["Иркутск",52.287,104.287,"Ульяновская область",54.3142,48.4031,502,0.0007087,63.37],["Иркутск",52.287,104.287,"Хабаровский край",48.4827,135.0838,500,0.0007475,66.84],["Иркутск",52.287,104.287,"Амурская область",50.2907,127.5272,488,0.0014656,131.05],["Иркутск",52.287,104.287,"Новгородская область",58.5215,31.2755,476,0.0012416,111.02],["Иркутск",52.287,104.287,"Чувашская Республика",56.1439,47.2489,449,0.0006191,55.36],["Иркутск",52.287,104.287,"Ивановская область",57.0004,40.9739,410,0.0006588,58.91],["Иркутск",52.287,104.287,"Забайкальский край",52.034,113.4994,410,0.0008141,72.79],["Иркутск",52.287,104.287,"Республика Мордовия",54.1838,45.1749,402,0.0009361,83.7],["Иркутск",52.287,104.287,"Тамбовская область",52.7212,41.4523,395,0.0006746,60.32],["Иркутск",52.287,104.287,"Астраханская область",46.3497,48.0408,388,0.0008368,74.82],["Иркутск",52.287,104.287,"Сахалинская область",46.9591,142.738,379,0.0016083,143.8],["Иркутск",52.287,104.287,"Вологодская область",59.2205,39.8918,367,0.0004638,41.47],["Иркутск",52.287,104.287,"Липецкая область",52.6031,39.5708,360,0.000481,43.01],["Иркутск",52.287,104.287,"Смоленская область",54.7818,32.0401,356,0.0005986,53.52],["Иркутск",52.287,104.287,"Костромская область",57.7665,40.9269,346,0.0008718,77.95],["Иркутск",52.287,104.287,"Курганская область",55.4408,65.3411,337,0.0008988,80.36],["Иркутск",52.287,104.287,"Камчатский край",53.0182,158.6496,337,0.0021795,194.87],["Иркутск",52.287,104.287,"Ямало-Ненецкий автономный округ",66.5297,66.6084,316,0.0009202,82.28],["Иркутск",52.287,104.287,"Республика Хакасия",53.7156,91.4292,305,0.0010231,91.47],["Иркутск",52.287,104.287,"Орловская область",52.9731,36.0685,298,0.000599,53.56],["Иркутск",52.287,104.287,"Республика Дагестан",42.9849,47.5047,251,0.0003366,30.09],["Иркутск",52.287,104.287,"Республика Карелия",61.7849,34.3469,238,0.0006311,56.43],["Иркутск",52.287,104.287,"Республика Марий Эл",56.6389,47.8908,191,0.0005343,47.77],["Иркутск",52.287,104.287,"Республика Адыгея",44.6098,40.1006,185,0.0007653,68.43],["Иркутск",52.287,104.287,"Чеченская Республика",43.3169,45.698,166,0.0007653,68.43],["Иркутск",52.287,104.287,"Республика Саха (Якутия)",62.0281,129.7326,130,0.0003639,32.54],["Иркутск",52.287,104.287,"Кабардино-Балкарская Республика",43.4981,43.6189,114,0.0003881,34.7],["Иркутск",52.287,104.287,"Республика Алтай",51.958,85.9603,74,0.000639,57.14],["Иркутск",52.287,104.287,"Еврейская автономная область",48.7939,132.9214,71,0.0012593,112.6],["Иркутск",52.287,104.287,"Карачаево-Черкесская Республика",44.2269,42.0583,63,0.0004804,42.95],["Иркутск",52.287,104.287,"Республика Тыва",51.7191,94.4378,51,0.0004026,35.99],["Иркутск",52.287,104.287,"Республика Ингушетия",43.1683,44.8015,32,0.0003837,34.31],["Иркутск",52.287,104.287,"Республика Калмыкия",46.3078,44.2558,31,0.0002827,25.27],["Иркутск",52.287,104.287,"Магаданская область",59.5638,150.8063,18,0.0002652,23.71]],"fields":[{"name":"from_name","type":"string","format":"","analyzerType":"STRING"},{"name":"from_lat","type":"real","format":"","analyzerType":"FLOAT"},{"name":"from_lng","type":"real","format":"","analyzerType":"FLOAT"},{"name":"to_name","type":"string","format":"","analyzerType":"STRING"},{"name":"to_lat","type":"real","format":"","analyzerType":"FLOAT"},{"name":"to_lng","type":"real","format":"","analyzerType":"FLOAT"},{"name":"query_count","type":"integer","format":"","analyzerType":"INT"},{"name":"share_pct","type":"real","format":"","analyzerType":"FLOAT"},{"name":"index_interest","type":"real","format":"","analyzerType":"FLOAT"}],"type":"","metadata":{"id":"-uqujs8","format":"row","label":"kepler_arcs_wordstat.csv","size":8359},"disableDataOperation":false}}];
+            const config = {"version":"v1","config":{"visState":{"filters":[{"dataId":["-uqujs8"],"id":"4aj24tb94","name":["index_interest"],"type":"range","value":[50,385],"plotType":{"type":"histogram"},"animationWindow":"free","yAxis":null,"view":"side","speed":1,"enabled":true}],"layers":[{"id":"h5gi9qi","type":"point","config":{"dataId":"-uqujs8","columnMode":"points","label":"from","color":[218,112,191],"highlightColor":[252,242,26,255],"columns":{"lat":"from_lat","lng":"from_lng"},"isVisible":true,"visConfig":{"drawOrderEnabled":false,"drawOrderField":"","pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":48.5,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"share_pct","type":"real"},"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"gnqe2xt","type":"point","config":{"dataId":"-uqujs8","columnMode":"points","label":"to","color":[18,92,119],"highlightColor":[252,242,26,255],"columns":{"lat":"to_lat","lng":"to_lng"},"isVisible":true,"visConfig":{"drawOrderEnabled":false,"drawOrderField":"","pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":10,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"color.customPalette.custom.share_pct","type":"custom","category":"Custom","colors":["#7400B8","#6055CC","#3D82DC","#4CA7DE","#52CCE2","#72EFDD"],"colorMap":[[0.00068,"#7400B8"],[0.00077,"#6055CC"],[0.00089,"#3D82DC"],[0.0011,"#4CA7DE"],[0.0015,"#52CCE2"],[null,"#72EFDD"]]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,141.1],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"share_pct","type":"real"},"colorScale":"custom","strokeColorField":null,"strokeColorScale":"quantile","sizeField":{"name":"query_count","type":"integer"},"sizeScale":"sqrt"}},{"id":"nwpir2","type":"arc","config":{"dataId":"-uqujs8","columnMode":"points","label":"from -> to arc","color":[146,38,198],"highlightColor":[252,242,26,255],"columns":{"lat0":"from_lat","lng0":"from_lng","lat1":"to_lat","lng1":"to_lng"},"isVisible":true,"visConfig":{"opacity":0.8,"thickness":2,"colorRange":{"name":"color.customPalette.custom.query_count","type":"custom","category":"Custom","colors":["#7400B8","#6055CC","#3D82DC","#4CA7DE","#52CCE2","#72EFDD"],"colorMap":[[350,"#7400B8"],[500,"#6055CC"],[750,"#3D82DC"],[1100,"#4CA7DE"],[2000,"#52CCE2"],[null,"#72EFDD"]]},"sizeRange":[0,10],"targetColor":null,"targetArrowEnabled":false,"targetArrowShape":"chevron","targetArrowSize":16,"sourceOpacity":1,"targetOpacity":1},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":{"name":"query_count","type":"integer"},"colorScale":"custom","sizeField":null,"sizeScale":"linear"}}],"effects":[],"annotations":[],"interactionConfig":{"tooltip":{"fieldsToShow":{"-uqujs8":[{"name":"from_name","format":null},{"name":"to_name","format":null},{"name":"query_count","format":null},{"name":"share_pct","format":null},{"name":"index_interest","format":null}]},"timezone":null,"compareMode":false,"compareType":"absolute","enabled":true},"legend":{"hideInvisibleLayers":false,"highlightRanges":false,"fadeOtherLayers":false,"enabled":true},"brush":{"size":2.5,"enabled":false},"geocoder":{"limitSearch":false,"color":[255,0,0],"enabled":false},"coordinate":{"enabled":false},"annotation":{"enabled":false},"zoomOpacity":{"controllers":[],"enabled":false}},"layerBlending":"normal","overlayBlending":"normal","splitMaps":[],"animationConfig":{"currentTime":null,"speed":1,"timeFormat":null,"timezone":null},"editor":{"features":[],"visible":true},"layerOrder":["h5gi9qi","gnqe2xt","nwpir2"],"groupBys":[],"joins":[]},"mapState":{"bearing":15.527196652719674,"dragRotate":true,"latitude":52.572293063065125,"longitude":76.96122785316622,"pitch":46.68033048997841,"zoom":2.8427275240241587,"isSplit":false,"isViewportSynced":true,"isZoomLocked":false,"splitMapViewports":[],"maxPitch":60,"mapSplitMode":"SINGLE_MAP","swipeComparePercentage":50,"mapViewMode":"MODE_3D","globe":{"enabled":false,"config":{"atmosphere":true,"hugeHalo":true,"hugeHaloRadius":3.5,"hugeHaloOpacity":0.2,"azimuth":false,"azimuthAngle":45,"terminator":true,"terminatorOpacity":0.35,"basemap":true,"labels":false,"labelsColor":[114.75,114.75,114.75],"adminLines":true,"adminLinesColor":[40,63,93],"water":true,"waterColor":[44,53,60],"surface":true,"surfaceColor":[14,14,14],"backgroundColor":[4,9,17],"stars":true}}},"mapStyle":{"styleType":"dark-matter","topLayerGroups":{},"visibleLayerGroups":{"label":true,"road":true,"border":true,"building":true,"water":true,"land":true,"3d building":false},"threeDBuildingColor":[15.035172933000911,15.035172933000911,15.035172933000911],"backgroundColor":[0,0,0],"mapStyles":{}},"uiState":{"mapControls":{"mapLegend":{"active":true},"chart":{"active":false},"cameraBookmarks":{"show":false,"settings":{"position":{"x":60,"y":20,"anchorX":"right","anchorY":"top"},"contentHeight":-1}},"mapInfo":{"active":true,"show":true}},"locale":"en","theme":"dark"}}};
+            const info = null;
+
+            const loadedData = keplerGl.KeplerGlSchema.load(
+              datasets,
+              config
+            );
+
+            // Register before loading data so the first render sees the saved camera.
+            // The component reuses this entry with mint: false.
+            store.dispatch(keplerGl.registerEntry({id: "map", mapboxApiAccessToken: MAPBOX_TOKEN}));
+            store.dispatch(
+              keplerGl.addDataToMap({
+                datasets: loadedData.datasets,
+                config: loadedData.config,
+                info,
+                options: {centerMap: false}
+              })
+            );
+          }(KeplerGl, store));
+
+          /** Render at the size of the laid-out viewport, including on first mount. **/
+          (function mountMap() {
+            const container = document.getElementById('app');
+            const root = ReactDOM.createRoot(container);
+            let width, height;
+            function renderMap() {
+              if (width === container.clientWidth && height === container.clientHeight) return;
+              width = container.clientWidth;
+              height = container.clientHeight;
+              root.render(React.createElement(
+                ReactRedux.Provider,
+                {store},
+                React.createElement(KeplerElement, {width, height})
+              ));
+            }
+            renderMap();
+            new ResizeObserver(renderMap).observe(container);
+          }());
+        </script>
+      </body>
+    </html>
+  
